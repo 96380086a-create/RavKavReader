@@ -32,5 +32,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk RavKavReader.apk
-          TAG="v1.0-build${{ github.run_number }}"
+          TAG="v1.1-build${{ github.run_number }}"
           gh release create "$TAG" RavKavReader.apk --title "קורא רב-קו $TAG" --notes "APK להתקנה ישירה באנדרואיד 8 ומעלה."

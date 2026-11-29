@@ -58,16 +58,63 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
 
     // ---------- מחזור חיים ----------
 
+    private var failed = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pal = Palette.of(isNight())
-        nfc = NfcAdapter.getDefaultAdapter(this)
-        buildShell()
+        val previousCrash = App.takeCrash(this)
+        try {
+            pal = Palette.of(isNight())
+            nfc = runCatching { NfcAdapter.getDefaultAdapter(this) }.getOrNull()
+            buildShell()
 
-        val last = DumpStore.load(this)
-        if (last != null) showCard(RavKavParser.parse(last), fromCache = true) else showIdle()
+            if (previousCrash != null) {
+                showError("האפליקציה נסגרה בפעם הקודמת עקב שגיאה", previousCrash)
+            } else {
+                val last = runCatching { DumpStore.load(this)?.let { RavKavParser.parse(it) } }.getOrNull()
+                if (last != null) showCard(last, fromCache = true) else showIdle()
+            }
+            handleIntent(intent)
+        } catch (e: Throwable) {
+            fatal(e)
+        }
+    }
 
-        handleIntent(intent)
+    /** מסך חירום פשוט – מוצג אם משהו נכשל בבניית המסך */
+    private fun fatal(e: Throwable) {
+        failed = true
+        App.saveCrash(this, e)
+        val details = App.takeCrash(this) ?: e.stackTraceToString()
+        val tv = TextView(this).apply {
+            text = "אירעה שגיאה בפתיחת האפליקציה.\nנא לשלוח את הטקסט הבא למפתח:\n\n$details"
+            setTextIsSelectable(true)
+            setPadding(40, 140, 40, 140)
+            setTextColor(Color.BLACK)
+            setBackgroundColor(Color.WHITE)
+        }
+        val sv = ScrollView(this).apply { addView(tv) }
+        setContentView(sv)
+        tv.setOnLongClickListener { shareText("שגיאה – קורא רב-קו", details); true }
+    }
+
+    private fun showError(titleText: String, details: String) {
+        content.removeAllViews()
+        val box = section()
+        box.addView(title(titleText))
+        box.addView(text("נא לשלוח למפתח את פרטי השגיאה בכפתור למטה. אחר כך אפשר להמשיך להשתמש באפליקציה.", 14f, pal.sub))
+        box.addView(mono(details).apply { maxLines = 40 })
+        box.addView(button("שליחת פרטי השגיאה") { shareText("שגיאה – קורא רב-קו", details) }.withMargin())
+        box.addView(button("המשך") { showIdle() }.withMargin())
+        content.addView(box)
+    }
+
+    private fun shareText(subject: String, body: String) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+        }
+        startActivity(Intent.createChooser(send, "שליחה"))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -77,6 +124,11 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
 
     override fun onResume() {
         super.onResume()
+        if (failed) return
+        try { resumeReader() } catch (e: Throwable) { fatal(e) }
+    }
+
+    private fun resumeReader() {
         val a = nfc
         when {
             a == null -> setStatus("למכשיר אין NFC", error = true)
@@ -92,7 +144,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
                 if (!reading) setStatus("מוכן – קרבו את הכרטיס לגב הטלפון")
             }
         }
-        if (card == null) showIdle()
+        if (card == null && content.childCount == 0) showIdle()
     }
 
     override fun onPause() {

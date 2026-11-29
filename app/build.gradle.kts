@@ -11,13 +11,13 @@ android {
         applicationId = "il.ravkav.reader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = true
+            isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             // חתימה במפתח debug כדי שאפשר יהיה להתקין ישירות. להפצה – להחליף במפתח משלכם.
             signingConfig = signingConfigs.getByName("debug")
