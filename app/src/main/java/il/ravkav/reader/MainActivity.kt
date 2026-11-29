@@ -361,7 +361,10 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         // חוזים
         val cs = section()
         cs.addView(title("חוזים (${c.contracts.size})"))
-        if (c.contracts.isEmpty()) cs.addView(text("לא נמצאו חוזים בכרטיס", 14f, pal.sub))
+        if (c.contracts.isEmpty()) cs.addView(text(
+            if (c.dump.files.containsKey(Sfi.CONTRACTS)) "קובץ החוזים נקרא אך הוא ריק"
+            else "לא הצלחתי לקרוא את קובץ החוזים מהכרטיס. נא לשתף את הנתונים (כפתור למטה) ולשלוח למפתח.",
+            14f, pal.sub))
         c.contracts.sortedByDescending { it.isActive(today) }.forEach { cs.addView(contractView(it, today)) }
         content.addView(cs)
 
@@ -444,6 +447,9 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             box.addView(text("SFI %02X – %s".format(sfi, Sfi.name(sfi)), 13f, pal.text, bold = true).apply { setPadding(0, dp(8), 0, 0) })
             box.addView(mono(recs.mapIndexed { i, r -> "#${i + 1} ${r.toHex()}" }.joinToString("\n")))
         }
+        if (c.dump.apduLog.isNotEmpty()) {
+            box.addView(text("יומן תקשורת: ${c.dump.apduLog.size} פקודות (נכלל בשיתוף)", 13f, pal.sub).apply { setPadding(0, dp(8), 0, 0) })
+        }
         c.contracts.forEach { k ->
             box.addView(text("חוזה ${k.index} – שדות", 13f, pal.text, bold = true).apply { setPadding(0, dp(8), 0, 0) })
             box.addView(mono(k.fields.entries.joinToString("\n") { "${it.key} = ${it.value}" }))
@@ -484,11 +490,24 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
                 "${RavKavLookup.transport(e.transport)} | ${RavKavLookup.operator(e.provider)}" +
                 (e.displayRoute?.let { " | קו $it" } ?: "") + (e.priceAgorot?.let { " | ${money(it)}" } ?: ""))
         }
-        if (showPersonal || !c.isPersonal) {
+        val hideEnv = c.isPersonal && !showPersonal
+        sb.appendLine()
+        sb.appendLine("נתונים גולמיים${if (hideEnv) " (קובץ הסביבה עם הפרטים האישיים הושמט)" else ""}:")
+        sb.appendLine("גרסה ${BuildConfigInfo.version(this)} | ${Build.MANUFACTURER} ${Build.MODEL} | API ${Build.VERSION.SDK_INT}")
+        sb.appendLine("FCI ${c.dump.fci?.toHex() ?: "-"}")
+        c.dump.files.forEach { (sfi, recs) ->
+            if (hideEnv && sfi == Sfi.ENVIRONMENT) sb.appendLine("SFI 07 – הושמט (${recs.size} רשומות)")
+            else recs.forEachIndexed { i, r -> sb.appendLine("SFI %02X #%d %s".format(sfi, i + 1, r.toHex())) }
+        }
+        if (c.dump.apduLog.isNotEmpty()) {
             sb.appendLine()
-            sb.appendLine("נתונים גולמיים:")
-            sb.appendLine("FCI ${c.dump.fci?.toHex() ?: "-"}")
-            c.dump.files.forEach { (sfi, recs) -> recs.forEachIndexed { i, r -> sb.appendLine("SFI %02X #%d %s".format(sfi, i + 1, r.toHex())) } }
+            sb.appendLine("יומן תקשורת (${c.dump.apduLog.size}):")
+            c.dump.apduLog.forEach { line ->
+                if (line.startsWith("§")) sb.appendLine(if (hideEnv) "[רשומה אישית הושמטה]" else line.drop(1))
+                else sb.appendLine(line)
+            }
+        } else {
+            sb.appendLine("(יומן תקשורת זמין רק מיד אחרי קריאה חדשה)")
         }
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"

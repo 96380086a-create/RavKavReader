@@ -108,4 +108,28 @@ class RavKavParserTest {
         assertEquals(2, dump.records(Sfi.CONTRACTS).size)
         assertEquals(1, dump.files.size)
     }
+
+    @Test fun readerFallsBackToFileIdSelection() {
+        val record = ByteArray(29) { (it + 1).toByte() }
+        var selected = 0
+        val ok = byteArrayOf(0x90.toByte(), 0x00)
+        val reader = CalypsoReader({ apdu ->
+            when {
+                apdu[1] == 0xA4.toByte() && apdu[2] == 0x04.toByte() -> { selected = 0; byteArrayOf(0x6F, 0x00) + ok }
+                apdu[1] == 0xA4.toByte() && apdu[2] == 0x00.toByte() && apdu[0] == 0x00.toByte() && apdu.size >= 7 -> {
+                    selected = ((apdu[5].toInt() and 0xFF) shl 8) or (apdu[6].toInt() and 0xFF); ok
+                }
+                apdu[1] == 0xA4.toByte() -> byteArrayOf(0x6A, 0x82.toByte())
+                apdu[1] == 0xB2.toByte() && apdu[3] == 0x04.toByte() ->
+                    if (selected == 0x2020 && apdu[2] <= 3) {
+                        if (apdu[4] == 0x1D.toByte()) record + ok else byteArrayOf(0x67, 0x00)
+                    } else byteArrayOf(0x6A, 0x83.toByte())
+                apdu[1] == 0xB2.toByte() -> byteArrayOf(0x69, 0x81.toByte()) // SFI לא נתמך
+                else -> byteArrayOf(0x6D, 0x00)
+            }
+        }, "00")
+        val dump = reader.read()
+        assertEquals(3, dump.records(Sfi.CONTRACTS).size)
+        assertEquals(record.toHex(), dump.records(Sfi.CONTRACTS)[0].toHex())
+    }
 }

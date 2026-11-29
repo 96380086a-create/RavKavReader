@@ -43,7 +43,11 @@ class CalypsoReader(private val io: Transceiver, private val uid: String) {
         try {
             order.forEachIndexed { i, sfi ->
                 onProgress(i, order.size)
-                val recs = readAllRecords(sfi)
+                sensitive = sfi == Sfi.ENVIRONMENT
+                var recs = readAllBySfi(sfi)
+                // אם הקריאה לפי SFI נכשלה – בחירת הקובץ לפי מזהה (כמו cardpeek)
+                if (recs.isEmpty()) FID_BY_SFI[sfi]?.let { fid -> recs = readAllByFid(fid) }
+                sensitive = false
                 if (recs.isNotEmpty()) files[sfi] = recs
             }
         } catch (e: IOException) {
@@ -55,41 +59,85 @@ class CalypsoReader(private val io: Transceiver, private val uid: String) {
         return CardDump(uid, fci, files, partial, cla, System.currentTimeMillis(), log.toList())
     }
 
+    private var sensitive = false
+    private var appSelectApdu: ByteArray? = null
+
     private fun selectApplication(): ByteArray? {
         for (aid in CALYPSO_AIDS) {
             for (c in intArrayOf(0x00, 0x94)) {
-                val r = send(byteArrayOf(c.toByte(), 0xA4.toByte(), 0x04, 0x00, aid.size.toByte()) + aid + 0x00)
-                if (r.ok) { cla = c; return r.data }
+                val apdu = byteArrayOf(c.toByte(), 0xA4.toByte(), 0x04, 0x00, aid.size.toByte()) + aid + 0x00
+                val r = send(apdu)
+                if (r.ok) { cla = c; appSelectApdu = apdu; return r.data }
             }
         }
         // כרטיסים ישנים (Calypso Rev1): בחירת DF 2000 לפי נתיב
         for (c in intArrayOf(0x94, 0x00)) {
-            val r = send(byteArrayOf(c.toByte(), 0xA4.toByte(), 0x00, 0x00, 0x02, 0x20, 0x00))
-            if (r.ok) { cla = c; return r.data }
+            val apdu = byteArrayOf(c.toByte(), 0xA4.toByte(), 0x00, 0x00, 0x02, 0x20, 0x00)
+            val r = send(apdu)
+            if (r.ok) { cla = c; appSelectApdu = apdu; return r.data }
         }
         return null
     }
 
-    private fun readAllRecords(sfi: Int): List<ByteArray> {
+    private fun readAllBySfi(sfi: Int): List<ByteArray> = readLoop(((sfi shl 3) or 4))
+
+    /** בחירת קובץ לפי מזהה (FID) בכמה צורות, ואז קריאת רשומות מהקובץ הנוכחי (P2=04) */
+    private fun readAllByFid(fid: Int): List<ByteArray> {
+        val hi = (fid shr 8).toByte()
+        val lo = (fid and 0xFF).toByte()
+        val variants = listOf(
+            byteArrayOf(0x00, 0xA4.toByte(), 0x00, 0x00, 0x02, hi, lo, 0x00),
+            byteArrayOf(0x00, 0xA4.toByte(), 0x02, 0x04, 0x02, hi, lo, 0x00),
+            byteArrayOf(0x00, 0xA4.toByte(), 0x09, 0x00, 0x02, hi, lo, 0x00),
+            byteArrayOf(0x00, 0xA4.toByte(), 0x08, 0x00, 0x04, 0x20, 0x00, hi, lo, 0x00),
+            byteArrayOf(0x94.toByte(), 0xA4.toByte(), 0x00, 0x00, 0x02, hi, lo),
+            byteArrayOf(0x94.toByte(), 0xA4.toByte(), 0x08, 0x00, 0x04, 0x20, 0x00, hi, lo),
+        )
+        for (v in variants) {
+            val r = send(v)
+            if (r.ok || r.sw1 == 0x61) {
+                val savedCla = cla
+                cla = v[0].toInt() and 0xFF
+                val recs = readLoop(0x04, recordSizeFromFci(r.data))
+                if (recs.isEmpty()) cla = savedCla
+                reselectApp()
+                if (recs.isNotEmpty()) return recs
+            }
+        }
+        return emptyList()
+    }
+
+    private fun reselectApp() { appSelectApdu?.let { send(it) } }
+
+    /** גודל רשומה מתוך תשובת ה-SELECT (תגית 85, הבית השלישי) – כמו ב-cardpeek */
+    private fun recordSizeFromFci(fci: ByteArray): Int? {
+        val t85 = Tlv.find(fci, "85") ?: return null
+        return if (t85.size >= 3) (t85[2].toInt() and 0xFF).takeIf { it in 1..250 } else null
+    }
+
+    private fun readLoop(p2: Int, size: Int? = null): List<ByteArray> {
         val out = ArrayList<ByteArray>()
         for (rec in 1..MAX_RECORDS) {
-            val data = readRecord(sfi, rec) ?: break
+            val data = readRecord(p2, rec, size) ?: break
             out += data
         }
         return out
     }
 
-    private fun readRecord(sfi: Int, rec: Int): ByteArray? {
-        val p2 = ((sfi shl 3) or 4).toByte()
-        var r = send(byteArrayOf(cla.toByte(), 0xB2.toByte(), rec.toByte(), p2, 0x00))
-        if (r.sw1 == 0x6C) { // אורך שגוי – הכרטיס מציין את האורך הנכון
-            r = send(byteArrayOf(cla.toByte(), 0xB2.toByte(), rec.toByte(), p2, r.sw2.toByte()))
+    /** קריאת רשומה: אורך 29 (0x1D) מפורש, אחר כך אורך פתוח, ובשני ה-CLA */
+    private fun readRecord(p2: Int, rec: Int, size: Int?): ByteArray? {
+        val lengths = listOfNotNull(size, 0x1D, 0x00).distinct()
+        val classes = listOf(cla, if (cla == 0x00) 0x94 else 0x00)
+        for (c in classes) {
+            for (le in lengths) {
+                var r = send(byteArrayOf(c.toByte(), 0xB2.toByte(), rec.toByte(), p2.toByte(), le.toByte()))
+                if (r.sw1 == 0x6C) r = send(byteArrayOf(c.toByte(), 0xB2.toByte(), rec.toByte(), p2.toByte(), r.sw2.toByte()))
+                if (r.ok && r.data.isNotEmpty()) { cla = c; return r.data }
+                // הרשומה/הקובץ לא קיימים – אין טעם לנסות צורות אחרות
+                if (r.sw == 0x6A83 || r.sw == 0x6A82) return null
+            }
         }
-        if (r.sw == 0x6E00 && cla == 0x00) { // CLA לא נתמך – מעבר ל-94
-            cla = 0x94
-            return readRecord(sfi, rec)
-        }
-        return if (r.ok) r.data else null
+        return null
     }
 
     private class Resp(val data: ByteArray, val sw1: Int, val sw2: Int) {
@@ -111,7 +159,11 @@ class CalypsoReader(private val io: Transceiver, private val uid: String) {
             sw1 = raw[raw.size - 2].toInt() and 0xFF
             sw2 = raw[raw.size - 1].toInt() and 0xFF
         }
-        if (log.size < 400) log += "> ${apdu.toHex()}\n< ${acc.toHex()} ${"%02X%02X".format(sw1, sw2)}"
+        if (log.size < 1500) {
+            // רשומות קובץ הסביבה (ת"ז, תאריך לידה) מסומנות כרגישות ומושמטות בשיתוף
+            val mark = if (sensitive && acc.isNotEmpty()) "§" else ""
+            log += "$mark> ${apdu.toHex()}  < ${acc.toHex()} ${"%02X%02X".format(sw1, sw2)}"
+        }
         return Resp(acc, sw1, sw2)
     }
 
@@ -122,6 +174,13 @@ class CalypsoReader(private val io: Transceiver, private val uid: String) {
         val CALYPSO_AIDS = listOf(
             "1TIC.ICA".toByteArray(Charsets.US_ASCII),
             "3MTR.ICA".toByteArray(Charsets.US_ASCII),
+        )
+
+        /** מזהי הקבצים (LID) של רב-קו לפי cardpeek */
+        val FID_BY_SFI = mapOf(
+            Sfi.ENVIRONMENT to 0x2001, Sfi.EVENTS to 0x2010, Sfi.CONTRACTS to 0x2020,
+            Sfi.CONTRACTS_2 to 0x2030, Sfi.SPECIAL_EVENTS to 0x2040, Sfi.CONTRACT_LIST to 0x2050,
+            Sfi.COUNTERS to 0x2069,
         )
 
         // הקבצים החשובים נקראים ראשונים, כדי שגם בקריאה חלקית יהיה מידע שימושי
