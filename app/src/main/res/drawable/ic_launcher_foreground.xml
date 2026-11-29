@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- כרטיס עם גלי NFC -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M30,40h40a5,5 0,0 1,5 5v24a5,5 0,0 1,-5 5h-40a5,5 0,0 1,-5 -5v-24a5,5 0,0 1,5 -5z"/>
+    <path android:fillColor="#0F766E"
+        android:pathData="M32,47h12v9h-12z"/>
+    <path android:fillColor="#0F766E"
+        android:pathData="M32,64h26v3h-26z"/>
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="3.5" android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M74,30a10,10 0,0 1,0 14"/>
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="3.5" android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M80,24a19,19 0,0 1,0 26"/>
+</vector>
