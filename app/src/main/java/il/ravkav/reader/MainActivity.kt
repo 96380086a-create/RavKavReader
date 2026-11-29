@@ -213,12 +213,6 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     private fun buildShell() {
         window.statusBarColor = pal.header
         window.navigationBarColor = pal.bg
-        if (Build.VERSION.SDK_INT >= 30) {
-            window.insetsController?.setSystemBarsAppearance(
-                if (pal.night) 0 else WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS or WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
-            )
-        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -265,6 +259,15 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             insets
         }
         setContentView(root)
+        // צבע אייקוני שורת המצב – רק אחרי setContentView (לפני כן החלון עדיין לא קיים)
+        if (Build.VERSION.SDK_INT >= 30) {
+            runCatching {
+                window.insetsController?.setSystemBarsAppearance(
+                    if (pal.night) 0 else WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS or WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
+                )
+            }
+        }
     }
 
     private fun setStatus(msg: String, error: Boolean = false) {
